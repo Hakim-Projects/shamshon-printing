@@ -63,6 +63,8 @@
       <div class="field g3"><label>تفعيل المكبس</label><div class="checkrow"><input id="usePress" type="checkbox" onchange="toggleServices();calcAll()"><label for="usePress">إظهار خانات المكبس</label></div></div>
       <div class="field g3"><label>تفعيل خدمة أخرى</label><div class="checkrow"><input id="useOther" type="checkbox" onchange="toggleServices();calcAll()"><label for="useOther">إظهار خدمة إضافية</label></div></div>
       <div class="field g3 otherNameBox" style="display:none"><label>اسم الخدمة الأخرى في الـ PDF</label><input id="otherServiceName" value="Other Service" oninput="calcAll()"></div>
+      <div class="field g3"><label>تفعيل مكوة</label><div class="checkrow"><input id="useLam" type="checkbox" onchange="toggleServices();calcAll()"><label for="useLam">إظهار خانات المكوة</label></div></div>
+      <div class="field g3"><label>تفعيل تكيس</label><div class="checkrow"><input id="useBag" type="checkbox" onchange="toggleServices();calcAll()"><label for="useBag">إظهار خانات التكيس</label></div></div>
     </div>
   </section>
 
@@ -603,9 +605,35 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
     // ---------- Local admin (PIN) ----------
     const ADMIN_SESSION = 'shamshon_admin_session_v10';
-    function adminPin(){ return localStorage.getItem(LS.pin) || '1234'; }
+
+    // ---------- Storage that never throws ----------
+    // Safari/WebKit on iOS throws SecurityError on every storage access for file:// pages
+    // (and for private mode / blocked cookies). Everything goes through these wrappers,
+    // which fall back to an in-memory map so the app keeps working for the session.
+    function makeSafeStore(kind){
+      const mem = new Map();
+      const real = () => { try { return kind === 'session' ? window.sessionStorage : window.localStorage; } catch(e){ return null; } };
+      return {
+        getItem(k){
+          try { const s = real(); if(s){ const v = s.getItem(k); if(v !== null && v !== undefined) return v; } } catch(e){}
+          return mem.has(k) ? mem.get(k) : null;
+        },
+        setItem(k, v){
+          const s = String(v);
+          try { const st = real(); if(st) st.setItem(k, s); } catch(e){}
+          mem.set(k, s);
+        },
+        removeItem(k){
+          try { const st = real(); if(st) st.removeItem(k); } catch(e){}
+          mem.delete(k);
+        }
+      };
+    }
+    const localStore = makeSafeStore('local');
+    const sessionStore = makeSafeStore('session');
+    function adminPin(){ return localStore.getItem(LS.pin) || '1234'; }
     function currentEmail(){ return ''; }
-    function isAdmin(){ return sessionStorage.getItem(ADMIN_SESSION) === '1'; }
+    function isAdmin(){ return sessionStore.getItem(ADMIN_SESSION) === '1'; }
     function isLoggedIn(){ return true; }
     function updateAdminVisibility(){
       const admin = isAdmin();
@@ -620,15 +648,15 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     function adminLogin(){
       const pin = ($('adminPinInput')?.value || '').trim();
       if(pin !== adminPin()){ alert('PIN غلط'); return; }
-      sessionStorage.setItem(ADMIN_SESSION, '1'); $('adminPinInput').value = '';
+      sessionStore.setItem(ADMIN_SESSION, '1'); $('adminPinInput').value = '';
       updateAdminVisibility(); loadTelegramConfig(); refreshSystem();
     }
-    function adminLogout(){ sessionStorage.removeItem(ADMIN_SESSION); updateAdminVisibility(); }
+    function adminLogout(){ sessionStore.removeItem(ADMIN_SESSION); updateAdminVisibility(); }
     function changeAdminPin(){
       if(!requireAdmin()) return;
       const p = ($('newAdminPin')?.value || '').trim();
       if(p.length < 4){ alert('الـ PIN لازم 4 أرقام/حروف على الأقل'); return; }
-      localStorage.setItem(LS.pin, p); $('newAdminPin').value = ''; alert('تم تغيير الـ PIN');
+      localStore.setItem(LS.pin, p); $('newAdminPin').value = ''; alert('تم تغيير الـ PIN');
     }
     function requireLogin(){ return true; }
     function requireAdmin(){
@@ -640,8 +668,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     const eg = n => Number.isFinite(n) ? n.toLocaleString('en-EG',{maximumFractionDigits:2}) : '—';
     const eg4 = n => Number.isFinite(n) ? n.toLocaleString('en-EG',{maximumFractionDigits:4}) : '—';
     const moneyEG = n => `${eg(num(n))} EGP`;
-    const readJSON = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch(e){ return fallback; } };
-    const writeJSON = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+    const readJSON = (k, fallback) => { try { return JSON.parse(localStore.getItem(k)) ?? fallback; } catch(e){ return fallback; } };
+    const writeJSON = (k, v) => localStore.setItem(k, JSON.stringify(v));
     const todayStr = () => new Date().toISOString().slice(0,10);
     const safeName = name => (name || 'omar shamshon').trim().replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,'_') || 'omar_shamshon';
     const clientName = () => ($('clientName')?.value || '').trim() || 'omar shamshon';
@@ -652,7 +680,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       workers: ['Omar', 'Worker 1', 'Worker 2']
     };
     let appSettings = readJSON(LS.app, DEFAULT_APP_SETTINGS) || DEFAULT_APP_SETTINGS;
-    let selectedWorker = localStorage.getItem(LS.worker) || '';
+    let selectedWorker = localStore.getItem(LS.worker) || '';
     function escapeHtml(v){ return String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])); }
     function normalizeWorkers(list){
       const arr = Array.isArray(list) ? list : String(list||'').split(/\n|,/);
@@ -681,7 +709,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     }
     function selectWorker(name){
       selectedWorker = String(name||'').trim();
-      localStorage.setItem(LS.worker, selectedWorker);
+      localStore.setItem(LS.worker, selectedWorker);
       renderWorkerButtons();
     }
     function requireWorker(){
@@ -730,6 +758,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
           ${isWork ? `<div class="field g2"><label>الكمية</label><input id="qty_${id}" type="number" step="1" min="1" value="1" oninput="calcAll()"></div>` : ''}
           ${isWork ? `<div class="field g2 pressBox" style="display:none"><label>عدد الكبسات</label><input id="pressCount_${id}" type="number" step="1" value="0" oninput="calcAll()"></div><div class="field g2 pressBox" style="display:none"><label>سعر الكبسة</label><input id="pressPrice_${id}" type="number" step="0.01" value="0" oninput="calcAll()"></div>` : ''}
           ${isWork ? `<div class="field g3 otherBox" style="display:none"><label>سعر الخدمة للتصميم الواحد</label><input id="otherPrice_${id}" type="number" step="0.01" value="0" oninput="calcAll()"></div>` : ''}
+${isWork ? `<div class="field g2 lamBox" style="display:none"><label>سعر المكوة</label><input id="lamPrice_${id}" type="number" step="0.01" value="0" oninput="calcAll()"></div><div class="field g2 lamBox" style="display:none"><label>أساس المكوة</label><select id="lamBasis_${id}" onchange="calcAll()"><option value="piece">للقطعة</option><option value="meter">للمتر</option></select></div>` : ''}
+${isWork ? `<div class="field g2 bagBox" style="display:none"><label>سعر التكيس</label><input id="bagPrice_${id}" type="number" step="0.01" value="0" oninput="calcAll()"></div><div class="field g2 bagBox" style="display:none"><label>أساس التكيس</label><select id="bagBasis_${id}" onchange="calcAll()"><option value="piece">للقطعة</option><option value="meter">للمتر</option></select></div>` : ''}
         </div>
         <div class="calc-line" id="line_${id}">املأ البيانات للحساب</div>`;
       box.appendChild(card);
@@ -809,7 +839,11 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     function toggleServices(){
       const usePress = $('usePress')?.checked;
       const useOther = $('useOther')?.checked;
+      const useLam = $('useLam')?.checked;
+      const useBag = $('useBag')?.checked;
       document.querySelectorAll('.pressBox').forEach(el => el.style.display = usePress ? '' : 'none');
+      document.querySelectorAll('.lamBox').forEach(el => el.style.display = useLam ? '' : 'none');
+      document.querySelectorAll('.bagBox').forEach(el => el.style.display = useBag ? '' : 'none');
       document.querySelectorAll('.otherBox').forEach(el => el.style.display = useOther ? '' : 'none');
       document.querySelectorAll('.otherNameBox').forEach(el => el.style.display = useOther ? '' : 'none');
     }
@@ -842,12 +876,18 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const pressQty = type === 'work' ? billableQty : 1;
       const pressTotal = (type === 'work' && $('usePress')?.checked) ? (num($('pressCount_'+id)?.value) * num($('pressPrice_'+id)?.value) * pressQty) : 0;
       const otherTotal = (type === 'work' && $('useOther')?.checked) ? (num($('otherPrice_'+id)?.value) * pressQty) : 0;
-      const rawTotal = rawPrintTotal + pressTotal + otherTotal;
+      const lamBasis = $('lamBasis_'+id)?.value === 'meter' ? 'meter' : 'piece';
+      const bagBasis = $('bagBasis_'+id)?.value === 'meter' ? 'meter' : 'piece';
+      const lamQty = lamBasis === 'meter' ? billableMeters : pressQty;
+      const bagQty = bagBasis === 'meter' ? billableMeters : pressQty;
+      const lamTotal = (type === 'work' && $('useLam')?.checked) ? (num($('lamPrice_'+id)?.value) * lamQty) : 0;
+      const bagTotal = (type === 'work' && $('useBag')?.checked) ? (num($('bagPrice_'+id)?.value) * bagQty) : 0;
+      const rawTotal = rawPrintTotal + pressTotal + otherTotal + lamTotal + bagTotal;
       const total = roundMoneyUp5(rawTotal);
       const roundingAdjustment = total - rawTotal;
       const printTotal = rawPrintTotal + roundingAdjustment;
       const piece = finalM * price / rep;
-      return { id, rawLen, unit, rep, price, requestedQty, qty:billableQty, finalM, finalInUnit, piece, printRows, rawMeters, actualMeters:billableMeters, billableMeters, rawPrintTotal, printTotal, pressTotal, otherTotal, rawTotal, roundingAdjustment, total, img:data[type][id]?.img, pdfImg:data[type][id]?.pdfImg, imgW:data[type][id]?.imgW||1, imgH:data[type][id]?.imgH||1 };
+      return { id, rawLen, unit, rep, price, requestedQty, qty:billableQty, finalM, finalInUnit, piece, printRows, rawMeters, actualMeters:billableMeters, billableMeters, rawPrintTotal, printTotal, pressTotal, otherTotal, lamTotal, bagTotal, lamBasis, bagBasis, lamQty, bagQty, rawTotal, roundingAdjustment, total, img:data[type][id]?.img, pdfImg:data[type][id]?.pdfImg, imgW:data[type][id]?.imgW||1, imgH:data[type][id]?.imgH||1 };
     }
 
     function calcAll(){
@@ -878,7 +918,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       doc.setTextColor(20,20,20); doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.text('shamshon for printing',42,18);
       doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.text(`Client: ${clientName()}`,42,26); doc.text(`Date: ${todayStr()}`,42,32);
       const otherName = ($('otherServiceName')?.value || 'Other Service').trim() || 'Other Service';
-      const usePress = $('usePress')?.checked, useOther = $('useOther')?.checked;
+      const usePress = $('usePress')?.checked, useOther = $('useOther')?.checked, useLam = $('useLam')?.checked, useBag = $('useBag')?.checked;
       let columns;
       if(mode === 'simple'){
         columns = [{header:'Image',dataKey:'image'},{header:'Design',dataKey:'design'},{header:'Size',dataKey:'size'},{header:'Qty',dataKey:'qty'},{header:'Total',dataKey:'total'}];
@@ -886,11 +926,13 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         columns = [{header:'Image',dataKey:'image'},{header:'Design',dataKey:'design'},{header:'Size',dataKey:'size'},{header:'Repeat',dataKey:'rep'},{header:'Qty',dataKey:'qty'},{header:'Meter Price',dataKey:'meter'},{header:'Piece',dataKey:'piece'},{header:'Print',dataKey:'print'}];
         if(usePress) columns.push({header:'Press',dataKey:'press'});
         if(useOther) columns.push({header:otherName,dataKey:'other'});
+        if(useLam) columns.push({header:'Lamination',dataKey:'lam'});
+        if(useBag) columns.push({header:'Bagging',dataKey:'bag'});
         columns.push({header:'Total',dataKey:'total'});
       }
       const sizeCm = r => `${eg4(r.finalM * 100)} cm`;
       const body = rows.map((r,i)=>({
-        image:'', design:`#${i+1}`, size:sizeCm(r), rep:r.rep, qty:r.qty, meter:moneyEG(r.price), piece:moneyEG(r.piece), print:`${eg4(r.billableMeters)} m`, press:moneyEG(r.pressTotal), other:moneyEG(r.otherTotal), total:moneyEG(r.total), _img:r.pdfImg, _w:r.imgW, _h:r.imgH
+        image:'', design:`#${i+1}`, size:sizeCm(r), rep:r.rep, qty:r.qty, meter:moneyEG(r.price), piece:moneyEG(r.piece), print:`${eg4(r.billableMeters)} m`, press:moneyEG(r.pressTotal), other:moneyEG(r.otherTotal), lam:moneyEG(r.lamTotal), bag:moneyEG(r.bagTotal), total:moneyEG(r.total), _img:r.pdfImg, _w:r.imgW, _h:r.imgH
       }));
       doc.autoTable({
         startY:42, columns, body, theme:'grid', styles:{font:'helvetica',fontSize:8,cellPadding:2,halign:'center',valign:'middle',lineColor:[226,232,240],lineWidth:.2},
@@ -917,7 +959,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
     function summarizeRows(rows){
       return {
-        print_total: rows.reduce((s,r)=>s+r.printTotal,0), press_total: rows.reduce((s,r)=>s+r.pressTotal,0), other_total: rows.reduce((s,r)=>s+r.otherTotal,0),
+        print_total: rows.reduce((s,r)=>s+r.printTotal,0), press_total: rows.reduce((s,r)=>s+r.pressTotal,0), other_total: rows.reduce((s,r)=>s+r.otherTotal,0), lam_total: rows.reduce((s,r)=>s+r.lamTotal,0), bag_total: rows.reduce((s,r)=>s+r.bagTotal,0),
         grand_total: rows.reduce((s,r)=>s+r.total,0), actual_meters: rows.reduce((s,r)=>s+r.actualMeters,0)
       };
     }
@@ -951,7 +993,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const totals = summarizeRows(rows); const settings=getCostSettings(); const c=costCalc(settings);
       const production_cost = status === 'production' ? totals.actual_meters * c.cost_per_meter : 0;
       const profit = status === 'production' ? totals.grand_total - production_cost : 0;
-      return { local_id:'calc_'+Date.now(), created_at:new Date().toISOString(), client_name:clientName(), worker_name:currentWorker(), created_by_email:currentEmail(), status, gap_mm:num($('gapMm')?.value), use_press:!!$('usePress')?.checked, use_other:!!$('useOther')?.checked, other_name:($('otherServiceName')?.value||'Other Service').trim()||'Other Service', print_total:totals.print_total, press_total:totals.press_total, other_total:totals.other_total, grand_total:totals.grand_total, actual_meters:totals.actual_meters, cost_per_meter:c.cost_per_meter, production_cost, profit, items:rows.map((r,i)=>({design:i+1,size:`${eg4(r.finalM * 100)} cm`,repeat:r.rep,requested_quantity:r.requestedQty,quantity:r.qty,print_rows:r.printRows,raw_meters:r.rawMeters,billable_meters:r.billableMeters,actual_meters:r.actualMeters,price_per_meter:r.price,piece_price:r.piece,raw_print_total:r.rawPrintTotal,print_total:r.printTotal,press_total:r.pressTotal,other_total:r.otherTotal,raw_total:r.rawTotal,rounding_adjustment:r.roundingAdjustment,total:r.total,has_image:!!r.pdfImg})), cost_snapshot:settings, material_consumption:status==='production'?materialConsumption(totals.actual_meters,settings):{} };
+      return { local_id:'calc_'+Date.now(), created_at:new Date().toISOString(), client_name:clientName(), worker_name:currentWorker(), created_by_email:currentEmail(), status, gap_mm:num($('gapMm')?.value), use_press:!!$('usePress')?.checked, use_other:!!$('useOther')?.checked, use_lam:!!$('useLam')?.checked, use_bag:!!$('useBag')?.checked, other_name:($('otherServiceName')?.value||'Other Service').trim()||'Other Service', print_total:totals.print_total, press_total:totals.press_total, other_total:totals.other_total, lam_total:totals.lam_total, bag_total:totals.bag_total, grand_total:totals.grand_total, actual_meters:totals.actual_meters, cost_per_meter:c.cost_per_meter, production_cost, profit, items:rows.map((r,i)=>({design:i+1,size:`${eg4(r.finalM * 100)} cm`,repeat:r.rep,requested_quantity:r.requestedQty,quantity:r.qty,print_rows:r.printRows,raw_meters:r.rawMeters,billable_meters:r.billableMeters,actual_meters:r.actualMeters,price_per_meter:r.price,piece_price:r.piece,raw_print_total:r.rawPrintTotal,print_total:r.printTotal,press_total:r.pressTotal,other_total:r.otherTotal,lam_total:r.lamTotal,bag_total:r.bagTotal,lam_basis:r.lamBasis,bag_basis:r.bagBasis,raw_total:r.rawTotal,rounding_adjustment:r.roundingAdjustment,total:r.total,has_image:!!r.pdfImg})), cost_snapshot:settings, material_consumption:status==='production'?materialConsumption(totals.actual_meters,settings):{} };
     }
     let autoQuoteTimer = null;
     let autoSaveBusy = false;
@@ -966,18 +1008,18 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     function setActiveState(st){
       writeJSON(LS.active, {id:st.id || null, signature:st.signature || '', status:st.status || 'quote', saved_at:st.saved_at || Date.now()});
     }
-    function clearActiveState(){ localStorage.removeItem(LS.active); }
+    function clearActiveState(){ localStore.removeItem(LS.active); }
     function calcSignature(payload){
       const slimItems = (payload.items || []).map(it => ({
         design: it.design, size: it.size, repeat: it.repeat, requested_quantity: it.requested_quantity, quantity: it.quantity,
         print_rows: it.print_rows, billable_meters: Number(it.billable_meters || 0), price_per_meter: Number(it.price_per_meter || 0),
         piece_price: Number(it.piece_price || 0), print_total: Number(it.print_total || 0), press_total: Number(it.press_total || 0),
-        other_total: Number(it.other_total || 0), total: Number(it.total || 0)
+        other_total: Number(it.other_total || 0), lam_total: Number(it.lam_total || 0), bag_total: Number(it.bag_total || 0), total: Number(it.total || 0)
       }));
       return JSON.stringify({
         client_name: payload.client_name, worker_name: payload.worker_name, gap_mm: Number(payload.gap_mm || 0),
-        use_press: payload.use_press, use_other: payload.use_other, other_name: payload.other_name,
-        print_total: Number(payload.print_total || 0), press_total: Number(payload.press_total || 0), other_total: Number(payload.other_total || 0),
+        use_press: payload.use_press, use_other: payload.use_other, use_lam: payload.use_lam, use_bag: payload.use_bag, other_name: payload.other_name,
+        print_total: Number(payload.print_total || 0), press_total: Number(payload.press_total || 0), other_total: Number(payload.other_total || 0), lam_total: Number(payload.lam_total || 0), bag_total: Number(payload.bag_total || 0),
         grand_total: Number(payload.grand_total || 0), actual_meters: Number(payload.actual_meters || 0), items: slimItems
       });
     }
